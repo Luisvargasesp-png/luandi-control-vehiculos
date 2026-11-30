@@ -134,7 +134,9 @@ Ya no son un catálogo en el código. Se cargan con `EmpresasProvider` (React Co
 
 Se recargan tras cada alta/edición/desactivación y también por Realtime (otros dispositivos ven el cambio al instante).
 
-Se agregan, editan y desactivan **solo desde el Tarifario del módulo EDP** (admin). Ver "Gestión de clientes" en la sección Módulo EDP.
+Se agregan, editan, desactivan y eliminan **solo con clave admin**, desde dos lugares: el Tarifario del módulo EDP y el link "🔒 Gestionar clientes" del formulario de ingreso. Ver "Gestión de clientes" en la sección Módulo EDP.
+
+**Contratos de una misma empresa** (decisión de Luis, 30 nov 2026): cada contrato es un cliente aparte cuyo nombre empieza igual que la empresa (así el filtro del Historial los agrupa en una familia). Caso ECHEVERRIA IZQUIERDO: se crean los contratos como clientes nuevos, el nombre genérico se oculta de Nuevo Ingreso, y sus 209 ingresos antiguos **no se reasignan en masa**: Luis mueve cada vehículo editando el ingreso y eligiendo el contrato.
 
 ### MARCAS → MODELOS
 ```
@@ -206,7 +208,7 @@ Cambio de Faroles Delanteros   [cantidad: unidades]
 
 4 pasos (5 si está editando un ya entregado):
 
-1. **Vehículo** — Empresa (`SelectBuscable`: dropdown con búsqueda, **sin "Otro" ni texto libre**; si no hay resultados muestra "¿No ves tu empresa? Pide al admin que la agregue desde el módulo EDP."; al editar un ingreso cuya empresa está desactivada u oculta, conserva el valor y muestra un aviso ámbar), patente, tipo, marca (dropdown + Otro), modelo (dropdown dependiente de marca + Otro), kilometraje
+1. **Vehículo** — Empresa (`SelectBuscable`: dropdown con búsqueda, **sin "Otro" ni texto libre**; si no hay resultados muestra "¿No ves tu empresa? Agrégala con «Gestionar clientes» (requiere clave admin)."; debajo, link "🔒 Gestionar clientes" (ver Gestión de clientes); al editar un ingreso cuya empresa está desactivada u oculta, conserva el valor y muestra un aviso ámbar), patente, tipo, marca (dropdown + Otro), modelo (dropdown dependiente de marca + Otro), kilometraje
 2. **Servicios** — Catálogo de servicios + Catálogo de equipamiento (con cantidades inline donde aplica) + campos "Otros" libres
 3. **Recepción** — Fechas, personas, firma del cliente (con excepción "sin firma" + motivo), personal Luandi que recibe
 4. **Observaciones** — Texto libre + resumen del ingreso
@@ -324,6 +326,10 @@ Módulo separado de los flujos de ingreso/historial, protegido por contraseña a
 
 ### Gestión de clientes (Tarifario, Fase 1.5-B)
 
+- **Dos puntos de entrada, misma lógica:** el sidebar del Tarifario y `GestionClientesModal` (link "🔒 Gestionar clientes" en el paso 1 del formulario de ingreso, nuevo o editando). Este último pide la clave admin con `LoginAdminModal` salvo que ya haya sesión admin (`tieneSesionAdmin()`), y ofrece buscador, "+ Agregar cliente nuevo", menú ⋮ por cliente y toggle "Mostrar desactivados".
+- Desactivar/reactivar/eliminar viven en el hook compartido `useAccionesCliente({ showToast, onEliminado })` (el conteo de precios para el mensaje de eliminar se consulta en Supabase).
+- Desde el formulario de ingreso: un cliente recién creado queda elegido solo si el campo Empresa estaba vacío; si se renombra el cliente elegido, el campo se actualiza.
+
 - **"+ Agregar cliente nuevo"** (arriba del sidebar) → `ClienteFormModal`. Al guardar: INSERT en `empresas`, recarga en toda la app, toast "Cliente creado" y abre el cliente en el tarifario.
 - Campos: Nombre * (MAYÚSCULAS automáticas, único), RUT, contacto nombre, email, teléfono, checkbox **"Visible en Nuevo Ingreso"** (marcado por defecto).
 - **RUT** (opcional): `validarRut` = módulo 11 (dígitos de derecha a izquierda × 2,3,4,5,6,7,2,3…; DV = 11 − suma mod 11; 11→"0", 10→"K"), cuerpo de 7-8 dígitos, y **rechaza RUT con todos los dígitos iguales** (11.111.111-1, 22.222.222-2…: ficticios aunque cumplan módulo 11; decisión de Luis). Se guarda formateado con `formatearRut` (`77.123.456-9`). Helpers: `limpiarRut`, `calcularDvRut`, `validarRut`, `formatearRut`.
@@ -356,7 +362,7 @@ Módulo separado de los flujos de ingreso/historial, protegido por contraseña a
 - **Mini-Fase 2.1 terminada** (infraestructura de facturación). Commits `35e66a1` + `6d6890b`.
 - **Próximo paso: Mini-Fase 2.2** — pantalla "Generar EDP" (incluye definir los datos bancarios de Luandi).
 - Datos: 1.879 ingresos reales, 24 empresas limpias, tarifario con 560 precios.
-- La infraestructura de facturación está lista, pero los **datos de facturación de los clientes están vacíos** (salvo lo cargado al probar 2.1). Se completan desde el aviso proactivo del módulo EDP ("Ver lista").
+- La infraestructura de facturación está lista, pero los **datos de facturación de los clientes están vacíos** (las 24, incluida COMTECSA C-132, al 30 nov 2026). Se completan desde el aviso proactivo del módulo EDP ("Ver lista").
 
 ## Workflow con Claude Code
 
