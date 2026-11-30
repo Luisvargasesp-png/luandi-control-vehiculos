@@ -349,8 +349,14 @@ Módulo separado de los flujos de ingreso/historial, protegido por contraseña a
 ### Pendientes acordados con Luis (13 nov 2026)
 
 - **Cambiar contraseña admin:** el hash de `luandi2026` quedó público en `sql/edp_fase1.sql`. Luis la cambiará cuando haya más usuarios en el módulo. No proponerlo antes.
-- **Mover el proyecto fuera de `~/Documents`** (iCloud saca `node_modules` a la nube y traba el build): se resuelve en otra sesión.
 - **Fase 2 — tarifas faltantes:** se coordina cuando Luis tenga definidos los precios de SUV, Furgón, Maquinaria, Automóvil, los de Camión que faltan (celdas NULL) y Adblue. No inventar precios ni reglas de cobro: preguntar.
+
+### Estado actual (30 nov 2026)
+
+- **Mini-Fase 2.1 terminada** (infraestructura de facturación). Commits `35e66a1` + `6d6890b`.
+- **Próximo paso: Mini-Fase 2.2** — pantalla "Generar EDP" (incluye definir los datos bancarios de Luandi).
+- Datos: 1.879 ingresos reales, 24 empresas limpias, tarifario con 560 precios.
+- La infraestructura de facturación está lista, pero los **datos de facturación de los clientes están vacíos** (salvo lo cargado al probar 2.1). Se completan desde el aviso proactivo del módulo EDP ("Ver lista").
 
 ## Workflow con Claude Code
 
