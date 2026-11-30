@@ -502,6 +502,37 @@ function formatearRut(rut) {
 }
 
 // Dropdown con búsqueda, sin texto libre: solo se puede elegir una opción de la lista.
+// ====== DATOS DE FACTURACIÓN (Mini-Fase 2.1) ======
+
+const CONDICIONES_VENTA = ['CRÉDITO', 'CONTADO', 'TRANSFERENCIA'];
+
+// Datos sin los cuales no se puede emitir un EDP
+const CAMPOS_FACTURACION_OBLIGATORIOS = [
+  { campo: 'rut', label: 'RUT' },
+  { campo: 'direccion', label: 'Dirección' },
+  { campo: 'giro', label: 'Giro' },
+  { campo: 'comuna', label: 'Comuna' }
+];
+
+function camposFacturacionFaltantes(empresa) {
+  return CAMPOS_FACTURACION_OBLIGATORIOS.filter(c => !(empresa[c.campo] || '').trim()).map(c => c.campo);
+}
+
+// Nombres de empresa con al menos un ingreso en los últimos `dias` días
+async function empresasConIngresosRecientes(dias) {
+  const desde = new Date(Date.now() - dias * 24 * 60 * 60 * 1000).toISOString();
+  const PAGINA = 1000;
+  const nombres = new Set();
+  for (let fila = 0; ; fila += PAGINA) {
+    const { data, error } = await supabase.from('ingresos').select('nombre_empresa')
+      .gte('fecha_creacion', desde).order('id').range(fila, fila + PAGINA - 1);
+    if (error) throw error;
+    (data || []).forEach(r => nombres.add(r.nombre_empresa));
+    if (!data || data.length < PAGINA) break;
+  }
+  return nombres;
+}
+
 function SelectBuscable({ label, valor, opciones, onChange, placeholder, loading, error, onReintentar, avisoFueraDeLista, mensajeSinResultados }) {
   const [abierto, setAbierto] = useState(false);
   const [busqueda, setBusqueda] = useState('');
@@ -1444,6 +1475,26 @@ function ModuloEDPView({ onCerrarSesion, showToast }) {
 
   useEffect(() => { cargarTarifas(); }, []);
 
+  // Aviso de datos de facturación incompletos: clientes activos con ingresos en los últimos 60 días.
+  // "Más tarde" lo oculta solo hasta volver a entrar al módulo.
+  const [recientes, setRecientes] = useState(null); // Set de nombres, null = cargando o error
+  const [avisoOculto, setAvisoOculto] = useState(false);
+  const [listaAbierta, setListaAbierta] = useState(false);
+  const [editando, setEditando] = useState(null); // empresa abierta desde la lista
+
+  useEffect(() => {
+    empresasConIngresosRecientes(60).then(setRecientes).catch(e => console.warn('No se pudo revisar datos de facturación:', e));
+  }, []);
+
+  // Se recalcula solo cuando cambia `activas` (al guardar un cliente o por Realtime)
+  const incompletos = useMemo(() => {
+    if (!recientes) return [];
+    return activas
+      .filter(e => recientes.has(e.nombre))
+      .map(e => ({ empresa: e, faltantes: camposFacturacionFaltantes(e) }))
+      .filter(x => x.faltantes.length > 0);
+  }, [activas, recientes]);
+
   const conPrecio = Object.values(tarifas).filter(v => v != null).length;
 
   return (
@@ -1474,14 +1525,71 @@ function ModuloEDPView({ onCerrarSesion, showToast }) {
           <button onClick={cargarTarifas} className="btn-secondary">Reintentar</button>
         </div>
       ) : seccion === 'tablero' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <ActionCard onClick={() => setSeccion('tarifario')} icon={<DollarSign size={28} />} title="Tarifario" description={`${conPrecio} precios cargados · ${activas.length} clientes activos`} primary />
-          <ActionCard onClick={() => showToast('Generar EDP: disponible en Fase 2', 'info')} icon={<FileText size={28} />} title="Generar EDP" description="Disponible en Fase 2" />
-          <ActionCard onClick={() => showToast('Historial EDPs: disponible en Fase 2', 'info')} icon={<History size={28} />} title="Historial EDPs" description="Disponible en Fase 2" />
+        <div className="space-y-4">
+          {incompletos.length > 0 && !avisoOculto && (
+            <div className="bg-orange-50 border border-orange-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex items-start gap-2 flex-1 text-sm text-orange-900">
+                <AlertTriangle size={20} className="text-orange-600 flex-shrink-0" />
+                <span>Hay <strong>{incompletos.length}</strong> {incompletos.length === 1 ? 'cliente con ingresos recientes que necesita' : 'clientes con ingresos recientes que necesitan'} completar datos para generar EDP</span>
+              </div>
+              <div className="flex gap-2 flex-shrink-0">
+                <button onClick={() => setListaAbierta(true)} className="inline-flex items-center px-3 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-sm font-medium cursor-pointer">Ver lista</button>
+                <button onClick={() => setAvisoOculto(true)} className="inline-flex items-center px-3 py-2 rounded-lg border border-orange-300 bg-white text-orange-800 hover:bg-orange-100 text-sm font-medium cursor-pointer">Más tarde</button>
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <ActionCard onClick={() => setSeccion('tarifario')} icon={<DollarSign size={28} />} title="Tarifario" description={`${conPrecio} precios cargados · ${activas.length} clientes activos`} primary />
+            <ActionCard onClick={() => showToast('Generar EDP: Mini-Fase 2.2 próximamente', 'info')} icon={<FileText size={28} />} title="Generar EDP" description="Mini-Fase 2.2 próximamente - Base infraestructura lista ✓" />
+            <ActionCard onClick={() => showToast('Historial EDPs: disponible en Fase 2', 'info')} icon={<History size={28} />} title="Historial EDPs" description="Disponible en Fase 2" />
+          </div>
         </div>
       ) : (
         <TarifarioView tarifas={tarifas} setTarifas={setTarifas} showToast={showToast} />
       )}
+
+      {listaAbierta && !editando && incompletos.length > 0 && (
+        <ClientesIncompletosModal
+          incompletos={incompletos}
+          onElegir={setEditando}
+          onClose={() => setListaAbierta(false)}
+        />
+      )}
+      {editando && (
+        <ClienteFormModal
+          empresa={editando.empresa}
+          resaltar={editando.faltantes}
+          onGuardado={(nombre) => { showToast(`Datos de ${nombre} guardados`); setEditando(null); }}
+          onClose={() => setEditando(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ClientesIncompletosModal({ incompletos, onElegir, onClose }) {
+  const etiqueta = (campo) => CAMPOS_FACTURACION_OBLIGATORIOS.find(c => c.campo === campo)?.label || campo;
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
+            <AlertTriangle size={20} className="text-orange-600" /> Datos de facturación incompletos
+          </h3>
+          <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer" title="Cerrar"><X size={18} /></button>
+        </div>
+        <p className="text-sm text-slate-500 mb-4">Clientes con ingresos en los últimos 60 días. Haz click en uno para completar sus datos.</p>
+        <ul className="space-y-2">
+          {incompletos.map(({ empresa, faltantes }) => (
+            <li key={empresa.id}>
+              <button onClick={() => onElegir({ empresa, faltantes })} className="w-full text-left px-3 py-2.5 rounded-lg border border-slate-200 hover:border-orange-300 hover:bg-orange-50 cursor-pointer">
+                <span className="block text-sm font-medium text-slate-900">{empresa.nombre}</span>
+                <span className="block text-xs text-orange-700">Falta: {faltantes.map(etiqueta).join(', ')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
@@ -1782,7 +1890,8 @@ function ItemCliente({ empresa, seleccionado, onSeleccionar, onEditar, onCambiar
 }
 
 // Crear (empresa = null) o editar un cliente
-function ClienteFormModal({ empresa, onGuardado, onClose }) {
+// `resaltar`: campos de facturación faltantes que se marcan en amarillo (viene del aviso de datos incompletos)
+function ClienteFormModal({ empresa, onGuardado, onClose, resaltar = [] }) {
   const { empresas, recargar } = useEmpresas();
   const esNuevo = !empresa;
   const [form, setForm] = useState(() => ({
@@ -1791,6 +1900,13 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
     contacto_nombre: empresa?.contacto_nombre || '',
     contacto_email: empresa?.contacto_email || '',
     contacto_telefono: empresa?.contacto_telefono || '',
+    direccion: empresa?.direccion || '',
+    giro: empresa?.giro || '',
+    comuna: empresa?.comuna || '',
+    // Los clientes nuevos parten con los defaults de la BD; los existentes muestran lo que tengan
+    ciudad: esNuevo ? 'Santiago' : (empresa.ciudad || ''),
+    condicion_venta: esNuevo ? 'CRÉDITO' : (empresa.condicion_venta || ''),
+    email_facturacion: empresa?.email_facturacion || '',
     visible_en_nuevo_ingreso: empresa ? empresa.visible_en_nuevo_ingreso !== false : true
   }));
   const [errores, setErrores] = useState({});
@@ -1826,6 +1942,7 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
       if (errorRut) e.rut = errorRut;
     }
     if (form.contacto_email.trim() && !EMAIL_REGEX.test(form.contacto_email.trim())) e.contacto_email = 'Formato de email inválido (ej: nombre@empresa.cl).';
+    if (form.email_facturacion.trim() && !EMAIL_REGEX.test(form.email_facturacion.trim())) e.email_facturacion = 'Formato de email inválido (ej: facturas@empresa.cl).';
     setErrores(e);
     return Object.keys(e).length === 0;
   };
@@ -1841,6 +1958,12 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
       contacto_nombre: form.contacto_nombre.trim() || null,
       contacto_email: form.contacto_email.trim().toLowerCase() || null,
       contacto_telefono: form.contacto_telefono.trim() || null,
+      direccion: form.direccion.trim() || null,
+      giro: form.giro.trim() || null,
+      comuna: form.comuna.trim() || null,
+      ciudad: form.ciudad.trim() || null,
+      condicion_venta: form.condicion_venta || null,
+      email_facturacion: form.email_facturacion.trim().toLowerCase() || null,
       visible_en_nuevo_ingreso: form.visible_en_nuevo_ingreso
     };
     try {
@@ -1875,14 +1998,25 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
     }
   };
 
-  const claseInput = (campo) => `input ${errores[campo] ? 'border-red-400 focus:ring-red-500' : ''}`;
+  // Rojo si hay error; amarillo si viene del aviso de datos incompletos y sigue vacío
+  const claseInput = (campo) => {
+    if (errores[campo]) return 'input border-red-400 focus:ring-red-500';
+    if (resaltar.includes(campo) && !String(form[campo] || '').trim()) return 'input bg-yellow-50 border-yellow-400';
+    return 'input';
+  };
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <form onSubmit={guardar} className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+      <form onSubmit={guardar} className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <h3 className="font-bold text-slate-900 text-lg mb-4 flex items-center gap-2">
           {esNuevo ? <><UserPlus size={20} className="text-blue-700" /> Agregar cliente nuevo</> : <><Edit2 size={20} className="text-blue-700" /> Editar cliente</>}
         </h3>
+
+        {resaltar.length > 0 && (
+          <div className="mb-4 rounded-lg border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs text-yellow-800">
+            Completa los campos marcados en amarillo para poder generar EDP de este cliente.
+          </div>
+        )}
 
         <div className="space-y-3">
           <Field label="Nombre *">
@@ -1901,17 +2035,7 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
             {!esNuevo && conteoIngresos === -1 && <p className="text-xs text-red-600 mt-1">No se pudieron verificar los ingresos; el nombre queda bloqueado.</p>}
           </Field>
 
-          <Field label="RUT">
-            <input
-              type="text"
-              className={claseInput('rut')}
-              value={form.rut}
-              placeholder="77.123.456-9"
-              onChange={e => set('rut', e.target.value)}
-              onBlur={() => { if (form.rut.trim() && !validarRut(form.rut)) set('rut', formatearRut(form.rut)); }}
-            />
-            {errores.rut && <p className="text-xs text-red-600 mt-1">{errores.rut}</p>}
-          </Field>
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide pt-3 border-t border-slate-100">Datos de contacto</p>
 
           <Field label="Contacto nombre">
             <input type="text" className="input" value={form.contacto_nombre} onChange={e => set('contacto_nombre', e.target.value)} />
@@ -1926,7 +2050,50 @@ function ClienteFormModal({ empresa, onGuardado, onClose }) {
             <input type="tel" className="input" value={form.contacto_telefono} placeholder="+56 9 1234 5678" onChange={e => set('contacto_telefono', e.target.value)} />
           </Field>
 
-          <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide pt-3 border-t border-slate-100">Datos de facturación</p>
+
+          <Field label="RUT">
+            <input
+              type="text"
+              className={claseInput('rut')}
+              value={form.rut}
+              placeholder="77.123.456-9"
+              onChange={e => set('rut', e.target.value)}
+              onBlur={() => { if (form.rut.trim() && !validarRut(form.rut)) set('rut', formatearRut(form.rut)); }}
+            />
+            {errores.rut && <p className="text-xs text-red-600 mt-1">{errores.rut}</p>}
+          </Field>
+
+          <Field label="Dirección">
+            <input type="text" className={claseInput('direccion')} value={form.direccion} placeholder="Av. Ejemplo 1234, oficina 56" onChange={e => set('direccion', e.target.value)} />
+          </Field>
+
+          <Field label="Giro">
+            <input type="text" className={claseInput('giro')} value={form.giro} placeholder="Ej: Servicios de ingeniería" onChange={e => set('giro', e.target.value)} />
+          </Field>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Comuna">
+              <input type="text" className={claseInput('comuna')} value={form.comuna} placeholder="Ej: Las Condes" onChange={e => set('comuna', e.target.value)} />
+            </Field>
+            <Field label="Ciudad">
+              <input type="text" className="input" value={form.ciudad} placeholder="Ej: Santiago" onChange={e => set('ciudad', e.target.value)} />
+            </Field>
+          </div>
+
+          <Field label="Condición de venta">
+            <select className="input" value={form.condicion_venta} onChange={e => set('condicion_venta', e.target.value)}>
+              <option value="">— Sin definir —</option>
+              {CONDICIONES_VENTA.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+
+          <Field label="Email de facturación">
+            <input type="email" className={claseInput('email_facturacion')} value={form.email_facturacion} placeholder="facturas@empresa.cl" onChange={e => set('email_facturacion', e.target.value)} />
+            {errores.email_facturacion && <p className="text-xs text-red-600 mt-1">{errores.email_facturacion}</p>}
+          </Field>
+
+          <label className="flex items-start gap-2.5 pt-3 border-t border-slate-100 cursor-pointer">
             <input type="checkbox" className="w-4 h-4 mt-0.5 rounded text-blue-600" checked={form.visible_en_nuevo_ingreso} onChange={e => set('visible_en_nuevo_ingreso', e.target.checked)} />
             <span className="text-sm text-slate-700">
               Visible en Nuevo Ingreso
