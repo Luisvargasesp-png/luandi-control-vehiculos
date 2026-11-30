@@ -1252,7 +1252,7 @@ function LuandiAppContenido() {
           <HomeView ingresos={ingresos} ingresosDelPeriodo={ingresosDelPeriodo} periodoLabel={getPeriodoLabel(periodoSeleccionado)} onNuevo={() => { setSelectedIngreso(null); setView('nuevo'); }} onHistorial={() => setView('historial')} onExportar={exportarExcelTodo} onModuloEDP={abrirModuloEDP} />
         )}
         {view === 'nuevo' && (
-          <FormularioIngreso ingreso={selectedIngreso} onGuardar={guardarIngreso} onCancelar={() => setView(selectedIngreso ? 'historial' : 'home')} saving={saving} showAlert={showAlert} />
+          <FormularioIngreso ingreso={selectedIngreso} onGuardar={guardarIngreso} onCancelar={() => setView(selectedIngreso ? 'historial' : 'home')} saving={saving} showAlert={showAlert} showToast={showToast} />
         )}
         {view === 'historial' && (
           <HistorialView
@@ -1595,12 +1595,11 @@ function ClientesIncompletosModal({ incompletos, onElegir, onClose }) {
 }
 
 function TarifarioView({ tarifas, setTarifas, showToast }) {
-  const { empresas, activas, loading: cargandoEmpresas, error: errorEmpresas, recargar, reintentar } = useEmpresas();
+  const { empresas, activas, loading: cargandoEmpresas, error: errorEmpresas, reintentar } = useEmpresas();
   const [mostrarDesactivados, setMostrarDesactivados] = useState(false);
   const [cliente, setCliente] = useState('');
   const [mostrarDuplicar, setMostrarDuplicar] = useState(false);
   const [clienteForm, setClienteForm] = useState(null); // null | { empresa: null (nuevo) | objeto (editar) }
-  const [confirmacion, setConfirmacion] = useState(null);
 
   const lista = mostrarDesactivados ? empresas : activas;
   const empresaSel = empresas.find(e => e.nombre === cliente);
@@ -1663,52 +1662,10 @@ function TarifarioView({ tarifas, setTarifas, showToast }) {
     showToast(esNuevo ? 'Cliente creado' : 'Cliente actualizado');
   };
 
-  const cambiarActivo = (empresa, activo) => {
-    setConfirmacion({
-      title: activo ? '¿Reactivar cliente?' : '¿Desactivar cliente?',
-      message: activo
-        ? `${empresa.nombre} volverá a aparecer en Nuevo Ingreso, en el filtro del Historial y en el Tarifario.`
-        : `${empresa.nombre} dejará de aparecer en Nuevo Ingreso y en el filtro del Historial.\n\nSus ingresos y precios NO se eliminan. Puede reactivarlo cuando quiera (toggle "Mostrar desactivados").`,
-      confirmText: activo ? 'Reactivar' : 'Desactivar',
-      confirmColor: activo ? 'blue' : 'amber',
-      onCancel: () => setConfirmacion(null),
-      onConfirm: async () => {
-        setConfirmacion(null);
-        const { error } = await supabase.from('empresas').update({ activo, updated_at: new Date().toISOString() }).eq('id', empresa.id);
-        if (error) { showToast('Error: ' + error.message, 'error'); return; }
-        await recargar();
-        showToast(activo ? `${empresa.nombre} reactivado` : `${empresa.nombre} desactivado`, activo ? 'success' : 'info');
-      }
-    });
-  };
-
-  const eliminar = (empresa) => {
-    const nPrecios = Object.entries(tarifas).filter(([k, v]) => k.startsWith(empresa.nombre + '|') && v != null).length;
-    setConfirmacion({
-      title: '¿Eliminar cliente definitivamente?',
-      message: `Se eliminará ${empresa.nombre}${nPrecios ? ` y sus ${nPrecios} precios del tarifario` : ''}.\n\nNo tiene ingresos asociados. Esta acción no se puede deshacer.`,
-      confirmText: 'Eliminar',
-      confirmColor: 'red',
-      onCancel: () => setConfirmacion(null),
-      onConfirm: async () => {
-        setConfirmacion(null);
-        try {
-          // Se vuelve a verificar justo antes de borrar: nunca se elimina un cliente con ingresos
-          const n = await contarIngresosEmpresa(empresa.nombre);
-          if (n > 0) { showToast(`No se puede eliminar: ${empresa.nombre} tiene ${n} ingreso(s)`, 'error'); return; }
-          const { error: errT } = await supabase.from('clientes_tarifas').delete().eq('cliente', empresa.nombre);
-          if (errT) throw errT;
-          const { error: errE } = await supabase.from('empresas').delete().eq('id', empresa.id);
-          if (errE) throw errE;
-          setTarifas(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(empresa.nombre + '|'))));
-          await recargar();
-          showToast(`${empresa.nombre} eliminado`, 'info');
-        } catch (e) {
-          showToast('Error al eliminar: ' + e.message, 'error');
-        }
-      }
-    });
-  };
+  const { cambiarActivo, eliminar, modalConfirmacion } = useAccionesCliente({
+    showToast,
+    onEliminado: (nombre) => setTarifas(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(nombre + '|'))))
+  });
 
   const exportar = () => {
     const clientes = lista.map(e => e.nombre);
@@ -1724,7 +1681,7 @@ function TarifarioView({ tarifas, setTarifas, showToast }) {
     <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4">
       {mostrarDuplicar && <DuplicarTarifasModal destino={cliente} tarifas={tarifas} onDuplicar={duplicar} onClose={() => setMostrarDuplicar(false)} />}
       {clienteForm && <ClienteFormModal empresa={clienteForm.empresa} onGuardado={onClienteGuardado} onClose={() => setClienteForm(null)} />}
-      {confirmacion && <ConfirmModal {...confirmacion} />}
+      {modalConfirmacion}
 
       <aside className="bg-white rounded-xl border border-slate-200 p-3 h-fit">
         <button onClick={() => setClienteForm({ empresa: null })} className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 mb-3 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium cursor-pointer">
@@ -1814,6 +1771,127 @@ function TarifarioView({ tarifas, setTarifas, showToast }) {
         )}
       </section>
     </div>
+  );
+}
+
+// Desactivar / reactivar / eliminar un cliente, con confirmación (Tarifario y Gestión de clientes)
+function useAccionesCliente({ showToast, onEliminado }) {
+  const { recargar } = useEmpresas();
+  const [confirmacion, setConfirmacion] = useState(null);
+
+  const cambiarActivo = (empresa, activo) => {
+    setConfirmacion({
+      title: activo ? '¿Reactivar cliente?' : '¿Desactivar cliente?',
+      message: activo
+        ? `${empresa.nombre} volverá a aparecer en Nuevo Ingreso, en el filtro del Historial y en el Tarifario.`
+        : `${empresa.nombre} dejará de aparecer en Nuevo Ingreso y en el filtro del Historial.\n\nSus ingresos y precios NO se eliminan. Puede reactivarlo cuando quiera (toggle "Mostrar desactivados").`,
+      confirmText: activo ? 'Reactivar' : 'Desactivar',
+      confirmColor: activo ? 'blue' : 'amber',
+      onCancel: () => setConfirmacion(null),
+      onConfirm: async () => {
+        setConfirmacion(null);
+        const { error } = await supabase.from('empresas').update({ activo, updated_at: new Date().toISOString() }).eq('id', empresa.id);
+        if (error) { showToast('Error: ' + error.message, 'error'); return; }
+        await recargar();
+        showToast(activo ? `${empresa.nombre} reactivado` : `${empresa.nombre} desactivado`, activo ? 'success' : 'info');
+      }
+    });
+  };
+
+  const eliminar = async (empresa) => {
+    const { count: nPrecios } = await supabase.from('clientes_tarifas').select('id', { count: 'exact', head: true })
+      .eq('cliente', empresa.nombre).not('precio_neto', 'is', null);
+    setConfirmacion({
+      title: '¿Eliminar cliente definitivamente?',
+      message: `Se eliminará ${empresa.nombre}${nPrecios ? ` y sus ${nPrecios} precios del tarifario` : ''}.\n\nNo tiene ingresos asociados. Esta acción no se puede deshacer.`,
+      confirmText: 'Eliminar',
+      confirmColor: 'red',
+      onCancel: () => setConfirmacion(null),
+      onConfirm: async () => {
+        setConfirmacion(null);
+        try {
+          // Se vuelve a verificar justo antes de borrar: nunca se elimina un cliente con ingresos
+          const n = await contarIngresosEmpresa(empresa.nombre);
+          if (n > 0) { showToast(`No se puede eliminar: ${empresa.nombre} tiene ${n} ingreso(s)`, 'error'); return; }
+          const { error: errT } = await supabase.from('clientes_tarifas').delete().eq('cliente', empresa.nombre);
+          if (errT) throw errT;
+          const { error: errE } = await supabase.from('empresas').delete().eq('id', empresa.id);
+          if (errE) throw errE;
+          onEliminado?.(empresa.nombre);
+          await recargar();
+          showToast(`${empresa.nombre} eliminado`, 'info');
+        } catch (e) {
+          showToast('Error al eliminar: ' + e.message, 'error');
+        }
+      }
+    });
+  };
+
+  return { cambiarActivo, eliminar, modalConfirmacion: confirmacion && <ConfirmModal {...confirmacion} /> };
+}
+
+// Gestión de clientes desde Nuevo Ingreso (requiere sesión admin): crear, editar, desactivar, eliminar
+function GestionClientesModal({ onClose, onClienteGuardado, showToast }) {
+  const { empresas, activas } = useEmpresas();
+  const [busqueda, setBusqueda] = useState('');
+  const [mostrarDesactivados, setMostrarDesactivados] = useState(false);
+  const [clienteForm, setClienteForm] = useState(null); // null | { empresa: null (nuevo) | objeto (editar) }
+  const { cambiarActivo, eliminar, modalConfirmacion } = useAccionesCliente({ showToast });
+
+  const q = sinTildes(busqueda);
+  const lista = (mostrarDesactivados ? empresas : activas).filter(e => !q || sinTildes(e.nombre).includes(q));
+  const desactivadas = empresas.length - activas.length;
+
+  const guardado = (nombre, esNuevo, nombreAnterior) => {
+    setClienteForm(null);
+    showToast(esNuevo ? `Cliente ${nombre} creado` : `Cliente ${nombre} actualizado`);
+    onClienteGuardado?.(nombre, esNuevo, nombreAnterior);
+  };
+
+  // Los modales hijos van fuera del fondo oscuro: si no, un click en su fondo cerraría también este
+  return (
+    <>
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2"><Building2 size={20} className="text-blue-700" /> Gestionar clientes</h3>
+          <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer" title="Cerrar"><X size={18} /></button>
+        </div>
+
+        <button onClick={() => setClienteForm({ empresa: null })} className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 mb-3 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium cursor-pointer">
+          <UserPlus size={16} /> Agregar cliente nuevo
+        </button>
+
+        <div className="relative mb-2">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input type="text" className="input pl-9" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar cliente..." />
+        </div>
+
+        <div className="flex-1 min-h-[120px] overflow-y-auto flex flex-col gap-0.5">
+          {lista.length === 0 && <p className="px-2 py-4 text-sm text-slate-500">No hay clientes que coincidan.</p>}
+          {lista.map(e => (
+            <ItemCliente
+              key={e.id}
+              empresa={e}
+              seleccionado={false}
+              onSeleccionar={() => setClienteForm({ empresa: e })}
+              onEditar={() => setClienteForm({ empresa: e })}
+              onCambiarActivo={(activo) => cambiarActivo(e, activo)}
+              onEliminar={() => eliminar(e)}
+            />
+          ))}
+        </div>
+
+        <label className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between gap-2 px-1 cursor-pointer">
+          <span className="text-sm text-slate-600">Mostrar desactivados{desactivadas ? ` (${desactivadas})` : ''}</span>
+          <input type="checkbox" className="sr-only peer" checked={mostrarDesactivados} onChange={e => setMostrarDesactivados(e.target.checked)} />
+          <span className="relative w-9 h-5 rounded-full bg-slate-300 peer-checked:bg-blue-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
+        </label>
+      </div>
+    </div>
+    {clienteForm && <ClienteFormModal empresa={clienteForm.empresa} onGuardado={guardado} onClose={() => setClienteForm(null)} />}
+    {modalConfirmacion}
+    </>
   );
 }
 
@@ -2347,10 +2425,13 @@ function EstadoBadge({ estado }) {
   return <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-700"><Clock size={12} /> En proceso</span>;
 }
 
-function FormularioIngreso({ ingreso, onGuardar, onCancelar, saving, showAlert }) {
+function FormularioIngreso({ ingreso, onGuardar, onCancelar, saving, showAlert, showToast }) {
   const { paraNuevoIngreso, loading: cargandoEmpresas, error: errorEmpresas, reintentar: reintentarEmpresas } = useEmpresas();
   const opcionesEmpresaIngreso = useMemo(() => paraNuevoIngreso.map(e => e.nombre), [paraNuevoIngreso]);
   const [step, setStep] = useState(1);
+  // Gestión de clientes: pide la clave admin, salvo que ya se haya entrado en esta sesión del navegador
+  const [gestionClientes, setGestionClientes] = useState(null); // null | 'login' | 'abierta'
+  const abrirGestionClientes = () => setGestionClientes(tieneSesionAdmin() ? 'abierta' : 'login');
   const esEntregado = ingreso && ingreso.estado === 'entregado';
   const [data, setData] = useState(ingreso || {
     nombre_empresa: '', patente: '', tipo_vehiculo: '', marca: '', modelo: '', kilometraje: '',
@@ -2508,18 +2589,40 @@ function FormularioIngreso({ ingreso, onGuardar, onCancelar, saving, showAlert }
         <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
           <SectionTitle icon={<Building2 size={18} />} title="Datos de Ingreso" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <SelectBuscable
-              label="Nombre Empresa *"
-              valor={data.nombre_empresa}
-              opciones={opcionesEmpresaIngreso}
-              onChange={(v) => update('nombre_empresa', v)}
-              placeholder="Buscar empresa..."
-              loading={cargandoEmpresas}
-              error={errorEmpresas}
-              onReintentar={reintentarEmpresas}
-              mensajeSinResultados="¿No ves tu empresa? Pide al admin que la agregue desde el módulo EDP."
-              avisoFueraDeLista={(v) => `«${v}» no está disponible para nuevos ingresos (desactivada u oculta). Se mantiene el valor actual de este registro.`}
-            />
+            <div>
+              <SelectBuscable
+                label="Nombre Empresa *"
+                valor={data.nombre_empresa}
+                opciones={opcionesEmpresaIngreso}
+                onChange={(v) => update('nombre_empresa', v)}
+                placeholder="Buscar empresa..."
+                loading={cargandoEmpresas}
+                error={errorEmpresas}
+                onReintentar={reintentarEmpresas}
+                mensajeSinResultados="¿No ves tu empresa? Agrégala con «Gestionar clientes» (requiere clave admin)."
+                avisoFueraDeLista={(v) => `«${v}» no está disponible para nuevos ingresos (desactivada u oculta). Se mantiene el valor actual de este registro.`}
+              />
+              <button type="button" onClick={abrirGestionClientes} className="inline-flex items-center gap-1.5 mt-1.5 text-xs font-medium text-blue-700 hover:text-blue-900 hover:underline cursor-pointer">
+                <Lock size={12} /> Gestionar clientes
+              </button>
+              {gestionClientes === 'login' && (
+                <LoginAdminModal onSuccess={() => setGestionClientes('abierta')} onClose={() => setGestionClientes(null)} />
+              )}
+              {gestionClientes === 'abierta' && (
+                <GestionClientesModal
+                  showToast={showToast}
+                  onClose={() => setGestionClientes(null)}
+                  onClienteGuardado={(nombre, esNuevo, nombreAnterior) => {
+                    // Un cliente recién creado se deja elegido si el campo estaba vacío; si se renombró el elegido, se sigue
+                    setData(prev => {
+                      if (esNuevo && !prev.nombre_empresa) return { ...prev, nombre_empresa: nombre };
+                      if (nombreAnterior && prev.nombre_empresa === nombreAnterior) return { ...prev, nombre_empresa: nombre };
+                      return prev;
+                    });
+                  }}
+                />
+              )}
+            </div>
             <Field label="N° Patente *">
               <input type="text" value={data.patente} onChange={e => update('patente', limpiarPatente(e.target.value))} className="input" placeholder="Ej: BCDF12 (sin guion)" maxLength={6} />
               {limpiarPatente(data.patente).length === 6 && (
