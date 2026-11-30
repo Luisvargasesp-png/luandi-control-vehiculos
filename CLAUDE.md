@@ -31,7 +31,8 @@ luandi-control-vehiculos/
 ├── CLAUDE.local.md           # datos sensibles (contraseña admin EDP) — local, no se sube
 ├── sql/
 │   ├── edp_fase1.sql         # tablas del módulo EDP + tarifario inicial (ya ejecutado)
-│   └── fase15b_empresas.sql  # tabla empresas + 24 empresas iniciales (ya ejecutado)
+│   ├── fase15b_empresas.sql  # tabla empresas + 24 empresas iniciales (ya ejecutado)
+│   └── fase21_facturacion.sql # datos de facturación, snapshots EDP, iva_config (ya ejecutado)
 └── src/
     ├── main.jsx
     ├── index.css             # clases @layer: .input, .btn-primary, .btn-secondary
@@ -109,6 +110,7 @@ Tabla secundaria `contador` con registro único `id=1, valor=7150` (manejado por
 Reemplaza al antiguo array `EMPRESAS_CATALOGO` (ya no existe en el código).
 
 - Columnas: `id`, `nombre` TEXT UNIQUE NOT NULL, `rut`, `contacto_nombre`, `contacto_email`, `contacto_telefono`, `activo` (default TRUE), `visible_en_nuevo_ingreso` (default TRUE), `created_at`, `updated_at`.
+- Facturación (Mini-Fase 2.1, `sql/fase21_facturacion.sql`): `direccion`, `giro`, `comuna`, `ciudad` (default 'Santiago'), `condicion_venta` (default 'CRÉDITO'), `email_facturacion`. Los defaults solo aplican a filas nuevas: las 24 empresas existentes quedaron con esos campos NULL (decisión de Luis, para no poner "Santiago" a un cliente de Calama sin que nadie lo note).
 - Índices: nombre, activo. RLS abierto. Realtime habilitado.
 - **No hay FK con `ingresos`:** el vínculo es por texto (`ingresos.nombre_empresa = empresas.nombre`), exacto, sensible a mayúsculas, tildes y espacios. Por eso:
   - El nombre de un cliente **solo se puede cambiar si tiene 0 ingresos** (se verifica con `SELECT COUNT` antes de habilitar el campo y otra vez justo antes de guardar). Al renombrar se actualiza también `clientes_tarifas.cliente`.
@@ -285,13 +287,16 @@ Se abre en nueva pestaña y se dispara `window.print()` automáticamente.
 
 Módulo separado de los flujos de ingreso/historial, protegido por contraseña admin. Se entra desde la tarjeta "Módulo EDP" en el inicio (`view === 'edp'`).
 
-**Estado:** Fase 1 lista (13 nov 2026): login admin + tarifario. Fase 1.5-B lista (15 nov 2026): gestión dinámica de clientes. Fase 2 pendiente: generar EDP e historial de EDPs (las tarjetas muestran "Disponible en Fase 2").
+**Estado:** Fase 1 lista (13 nov 2026): login admin + tarifario. Fase 1.5-B lista (15 nov 2026): gestión dinámica de clientes. Mini-Fase 2.1 lista (30 nov 2026): infraestructura de facturación (datos de facturación de clientes, snapshots en `estados_pago`, `iva_config`, aviso de datos incompletos). Pendiente: Mini-Fase 2.2+ generar EDP (la tarjeta dice "Mini-Fase 2.2 próximamente") e historial de EDPs ("Disponible en Fase 2").
 
 ### Tablas Supabase (creadas con `sql/edp_fase1.sql`)
 
 - **`admin_sessions`** — `id`, `password_hash` (SHA-256 hex), `created_at`, `updated_at`. Un solo registro. RLS: **solo SELECT** (la app no puede cambiar la contraseña).
 - **`clientes_tarifas`** — `cliente`, `categoria_vehiculo`, `servicio`, `precio_neto` INTEGER (NULL = sin precio), `activo`, `fecha_actualizacion`. UNIQUE (cliente, categoria_vehiculo, servicio). Índices: cliente, servicio. RLS abierto. Precargada con 560 filas (10 clientes × 4 categorías × 14 servicios; 305 con precio).
-- **`estados_pago`** — para Fase 2, vacía. `cliente`, `n_edp_cliente` (correlativo por cliente, UNIQUE con cliente), `rut_cliente`, `periodo_desde/hasta`, `n_cotizacion_kame`, `solicitante`, `total_neto`, `iva`, `total`, `estado` ('borrador' | 'emitido' | 'pagado'), `fecha_emision/envio/pago`, `observaciones`. Índices: cliente, periodo_desde, estado. RLS abierto.
+- **`estados_pago`** — para Fase 2, vacía. `cliente`, `n_edp_cliente` (correlativo por cliente, UNIQUE con cliente), `periodo_desde/hasta`, `n_cotizacion_kame`, `solicitante`, `total_neto`, `iva`, `total`, `estado` ('borrador' | 'emitido' | 'pagado'), `fecha_emision/envio/pago`, `observaciones`. Índices: cliente, periodo_desde, estado. RLS abierto.
+  - **Snapshots (Mini-Fase 2.1):** `cliente_rut_snapshot`, `cliente_direccion_snapshot`, `cliente_giro_snapshot`, `cliente_comuna_snapshot`, `cliente_ciudad_snapshot`, `cliente_contacto_snapshot`, `cliente_email_snapshot` (TEXT). Congelan los datos del cliente al emitir el EDP (validez legal): el EDP debe leer estos campos, no la tabla `empresas`.
+  - `rut_cliente` **se eliminó** en 2.1 (duplicaba `cliente_rut_snapshot`; la tabla estaba vacía). No volver a crearla.
+- **`iva_config`** (Mini-Fase 2.1) — `id`, `porcentaje` NUMERIC(5,2) (default 19.00), `activo`, `fecha_desde` DATE, `updated_at`. Registro inicial: 19.00 % desde 2025-01-01. RLS: **solo SELECT** (decisión de Luis: el IVA se cambia solo por SQL en Supabase, nunca desde la app).
 
 ### Login admin
 
@@ -324,7 +329,20 @@ Módulo separado de los flujos de ingreso/historial, protegido por contraseña a
 - **RUT** (opcional): `validarRut` = módulo 11 (dígitos de derecha a izquierda × 2,3,4,5,6,7,2,3…; DV = 11 − suma mod 11; 11→"0", 10→"K"), cuerpo de 7-8 dígitos, y **rechaza RUT con todos los dígitos iguales** (11.111.111-1, 22.222.222-2…: ficticios aunque cumplan módulo 11; decisión de Luis). Se guarda formateado con `formatearRut` (`77.123.456-9`). Helpers: `limpiarRut`, `calcularDvRut`, `validarRut`, `formatearRut`.
 - **Email** (opcional): validación de formato; se guarda en minúsculas.
 - **Menú ⋮ por cliente** (`ItemCliente`): Editar datos · Desactivar cliente / Reactivar cliente · Eliminar definitivamente (solo si tiene 0 ingresos; al abrir el menú se cuentan en Supabase).
-- **Editar:** el Nombre queda bloqueado (🔒) si el cliente tiene ≥1 ingreso; RUT, contactos y visibilidad se editan siempre.
+- **Editar:** el Nombre queda bloqueado (🔒) si el cliente tiene ≥1 ingreso; RUT, contactos, facturación y visibilidad se editan siempre.
+- **Secciones del editor (Mini-Fase 2.1):** Nombre · Datos de contacto (nombre, email, teléfono) · Datos de facturación (RUT, dirección, giro, comuna, ciudad, condición de venta, email de facturación) · Visible en Nuevo Ingreso. Todo opcional salvo Nombre.
+  - Condición de venta: dropdown `CONDICIONES_VENTA` = CRÉDITO | CONTADO | TRANSFERENCIA (más "Sin definir").
+  - Email de facturación: valida formato si se llena; se guarda en minúsculas.
+  - Cliente nuevo: ciudad y condición de venta vienen prellenadas con "Santiago" / "CRÉDITO" (editables).
+- **Datos bancarios:** NO van por cliente. Son la cuenta de Luandi donde pagan los clientes (igual en todos los EDP); se definen en Mini-Fase 2.2.
+
+### Aviso de datos de facturación incompletos (Mini-Fase 2.1)
+
+- Al entrar al Módulo EDP, `empresasConIngresosRecientes(60)` busca (paginado) las empresas con ingresos en los últimos 60 días por `fecha_creacion`.
+- Incompleto = empresa **activa** con ingresos recientes a la que le falta RUT, dirección, giro o comuna (`CAMPOS_FACTURACION_OBLIGATORIOS`, `camposFacturacionFaltantes`). Ciudad, condición de venta y email no cuentan.
+- Si hay 1+, banner naranja arriba del tablero con [Ver lista] y [Más tarde]. "Más tarde" lo oculta solo hasta volver a entrar al módulo. No bloquea nada.
+- "Ver lista" → `ClientesIncompletosModal` (cada cliente con lo que le falta). Click → `ClienteFormModal` con prop `resaltar` = campos faltantes en amarillo (dejan de estarlo al escribir). Al guardar vuelve a la lista.
+- Se recalcula solo vía `useEmpresas().activas` (recarga + Realtime): el banner desaparece cuando no quedan incompletos.
 - **Desactivar** = soft delete (`activo = false`), con confirmación. Desaparece de Nuevo Ingreso y del filtro del Historial; sus ingresos y precios se conservan. Toggle **"Mostrar desactivados"** (OFF por defecto, al final del sidebar) los muestra en gris.
 - Indicadores en el sidebar: "Desactivado" (gris) y "Oculto en Nuevo Ingreso" (ámbar).
 
